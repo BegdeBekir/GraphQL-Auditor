@@ -24,7 +24,7 @@ filters), and runs a full security audit: introspection, field suggestions, arra
 
 - **Endpoint recorder**: GraphQL requests seen in Proxy are listed automatically.
 - **Introspection** with **bypasses** — newline after `__schema`, GET method — plus `__typename` probing.
-- **Field suggestions** (`Did you mean …?`) to reconstruct schemas when introspection is off.
+- **Field suggestions** (`Did you mean …?`) to reconstruct schemas when introspection is off — probes are built by misspelling fields from *your own* observed query, then common names, so they work against custom schemas.
 - **Array batching** and **alias overloading** (100 aliases) — brute-force / rate-limit bypass enablers.
 - **CSRF**: checks whether queries / mutations are accepted via **GET** or **`application/x-www-form-urlencoded`** POST.
 - **Schema explorer**: types, queries, mutations, subscriptions; generates full queries with sample variables → Send / Send to Repeater.
@@ -98,16 +98,30 @@ cd GraphQL-Raider
 .\build.ps1         # Windows PowerShell
 ```
 
+### Maven / IntelliJ IDEA
+
+The repository is a standard Maven project (`pom.xml`), so it opens directly in **IntelliJ IDEA**, Eclipse or VS Code:
+*File → Open →* select the cloned folder. The Montoya API is a `provided` dependency — compiled against, never bundled.
+
+```bash
+mvn package         # compiles, runs the self-tests, writes target/GraphQL-Raider.jar
+mvn package -DskipTests
+```
+
+The Java package is `io.github.begdebekir.burp.graphqlraider` (reverse-DNS of the author's GitHub Pages domain), so it never clashes with
+other extensions loaded in the same Burp instance.
+
 The detection logic lives in plain Java classes that are covered by `src/test/java/.../SelfTest.java`; the same tests run in
 [GitHub Actions](https://github.com/BegdeBekir/GraphQL-Raider/actions) on every push.
 
 ### Project layout
 
 ```
-src/main/java/com/begdebekir/burp/graphqlraider/    extension + detection logic
-src/main/java/com/begdebekir/burp/common/   shared helpers (results table, issues, HTTP, similarity, JSON)
+src/main/java/io/github/begdebekir/burp/graphqlraider/    extension + detection logic
+src/main/java/io/github/begdebekir/burp/common/   shared helpers (results table, issues, HTTP, similarity, JSON)
 src/test/java/                               dependency-free self-tests
-build.sh / build.ps1                         one-command build
+pom.xml                                      Maven build (IDE import, `mvn package`)
+build.sh / build.ps1                         one-command build without Maven
 ```
 
 ## Part of the Burp extension arsenal

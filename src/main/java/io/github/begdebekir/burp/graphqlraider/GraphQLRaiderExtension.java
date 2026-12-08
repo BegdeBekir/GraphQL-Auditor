@@ -1,4 +1,4 @@
-package com.begdebekir.burp.graphqlraider;
+package io.github.begdebekir.burp.graphqlraider;
 
 import burp.api.montoya.BurpExtension;
 import burp.api.montoya.MontoyaApi;
@@ -23,13 +23,13 @@ import burp.api.montoya.ui.contextmenu.ContextMenuEvent;
 import burp.api.montoya.ui.contextmenu.ContextMenuItemsProvider;
 import burp.api.montoya.ui.editor.EditorOptions;
 import burp.api.montoya.ui.editor.HttpResponseEditor;
-import com.begdebekir.burp.common.Issues;
-import com.begdebekir.burp.common.MiniJson;
-import com.begdebekir.burp.common.Net;
-import com.begdebekir.burp.common.ResultsTable;
-import com.begdebekir.burp.common.Text;
-import com.begdebekir.burp.common.Ui;
-import com.begdebekir.burp.common.Workers;
+import io.github.begdebekir.burp.common.Issues;
+import io.github.begdebekir.burp.common.MiniJson;
+import io.github.begdebekir.burp.common.Net;
+import io.github.begdebekir.burp.common.ResultsTable;
+import io.github.begdebekir.burp.common.Text;
+import io.github.begdebekir.burp.common.Ui;
+import io.github.begdebekir.burp.common.Workers;
 
 import javax.swing.*;
 import java.awt.*;
@@ -182,8 +182,14 @@ public class GraphQLRaiderExtension implements BurpExtension {
             }
         }
         // 2. Field suggestions
-        HttpRequestResponse sug = Net.send(http, jsonPost(req, Gql.body("query{__typenam}")));
-        boolean sugOk = sug != null && Gql.suggestions(Net.body(sug));
+        HttpRequestResponse sug = null;
+        boolean sugOk = false;
+        for (String typo : Gql.typoProbes(req.bodyToString(), req.query())) {
+            HttpRequestResponse t = Net.send(http, jsonPost(req, Gql.body("query{" + typo + "}")));
+            if (t == null) continue;
+            if (sug == null) sug = t;
+            if (Gql.suggestions(Net.body(t))) { sug = t; sugOk = true; break; }
+        }
         row(toTable, ep, "Field suggestions", sugOk ? "ENABLED (\"Did you mean…\")" : "off", sug, sugOk ? ResultsTable.YELLOW : null);
         if (sugOk) {
             issues.add(Issues.issue("GraphQL field suggestions enabled",

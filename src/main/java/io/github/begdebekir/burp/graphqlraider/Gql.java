@@ -1,6 +1,6 @@
-package com.begdebekir.burp.graphqlraider;
+package io.github.begdebekir.burp.graphqlraider;
 
-import com.begdebekir.burp.common.MiniJson;
+import io.github.begdebekir.burp.common.MiniJson;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -70,6 +70,31 @@ public final class Gql {
 
     public static boolean typenameWorks(String responseBody) {
         return responseBody != null && responseBody.replace(" ", "").contains("\"__typename\":\"");
+    }
+
+    /**
+     * Misspelled field names for the suggestion probe. Servers only suggest names that are close to a real field, so the
+     * first fields of the observed query are misspelled (last letter dropped) before falling back to common names.
+     */
+    public static List<String> typoProbes(String body, String urlQuery) {
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        Object parsed = MiniJson.tryParse(body == null ? "" : body);
+        if (parsed instanceof List<?> l && !l.isEmpty()) parsed = l.get(0);
+        Map<String, Object> m = MiniJson.asObject(parsed);
+        String q;
+        if (m != null && m.get("query") instanceof String s) q = s;
+        else {
+            q = (body == null ? "" : body) + "&" + (urlQuery == null ? "" : urlQuery);
+            try { q = java.net.URLDecoder.decode(q, java.nio.charset.StandardCharsets.UTF_8); } catch (IllegalArgumentException ignored) { }
+        }
+        java.util.regex.Matcher fm = java.util.regex.Pattern.compile("[{(,]\\s*(?:\\w+\\s*:\\s*)?([A-Za-z_]\\w{2,})").matcher(q);
+        while (fm.find() && out.size() < 2) {
+            String f = fm.group(1);
+            if (f.startsWith("__") || f.equals("query") || f.equals("mutation")) continue;
+            out.add(f.substring(0, f.length() - 1));
+        }
+        for (String f : List.of("usr", "nam", "emai", "__typenam")) { if (out.size() >= 5) break; out.add(f); }
+        return new java.util.ArrayList<>(out);
     }
 
     public static boolean suggestions(String responseBody) {

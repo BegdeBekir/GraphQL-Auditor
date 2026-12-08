@@ -1,7 +1,7 @@
-package com.begdebekir.burp.graphqlraider;
+package io.github.begdebekir.burp.graphqlraider;
 
-import com.begdebekir.burp.common.MiniJson;
-import com.begdebekir.burp.test.T;
+import io.github.begdebekir.burp.common.MiniJson;
+import io.github.begdebekir.burp.test.T;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -67,6 +67,11 @@ public class SelfTest {
         T.eq("input object sample", "{\"userId\":\"1\",\"role\":\"USER\"}", MiniJson.compact(vars.get("input")));
         T.check("interesting operations flagged", Gql.interesting(s).stream().anyMatch(x -> x.contains("updateUserRole")));
         T.check("allUsers flagged", Gql.interesting(s).stream().anyMatch(x -> x.contains("allUsers")));
+        List<String> typos = Gql.typoProbes("{\"query\":\"{ product(id: 1) { title price } }\"}", null);
+        T.check("typo probes from observed query", typos.get(0).equals("produc") && typos.get(1).equals("titl"));
+        T.check("typo probes fall back to common fields", Gql.typoProbes("", null).contains("usr"));
+        T.check("typo probes from GET query string", Gql.typoProbes(null, "query=%7Bviewer%7Blogin%7D%7D").contains("viewe"));
+        T.check("typo probes skip introspection fields", Gql.typoProbes("{\"query\":\"{__schema{types{name}}}\"}", null).stream().noneMatch(x -> x.startsWith("__sch")));
         T.done();
     }
 }
