@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Maven build for IDEs (IntelliJ IDEA, Eclipse, VS Code) and CI. `mvn package` runs the self-tests and writes target/GraphQL-Raider.jar -->
+<!-- Maven build for IDEs (IntelliJ IDEA, Eclipse, VS Code) and CI. `mvn package` runs the self-tests and writes target/GraphQL-Auditor.jar -->
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
     <groupId>io.github.begdebekir</groupId>
-    <artifactId>graphql-raider</artifactId>
-    <version>1.3.0</version>
+    <artifactId>graphql-auditor</artifactId>
+    <version>1.3.1</version>
     <packaging>jar</packaging>
-    <name>GraphQL-Raider</name>
+    <name>GraphQL-Auditor</name>
     <description>GraphQL security testing and schema explorer</description>
-    <url>https://github.com/BegdeBekir/GraphQL-Raider</url>
+    <url>https://github.com/BegdeBekir/GraphQL-Auditor</url>
 
     <licenses>
         <license>
@@ -38,7 +38,7 @@
     </dependencies>
 
     <build>
-        <finalName>GraphQL-Raider</finalName>
+        <finalName>GraphQL-Auditor</finalName>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -65,7 +65,7 @@
                                 <argument>-Djava.awt.headless=true</argument>
                                 <argument>-classpath</argument>
                                 <classpath/>
-                                <argument>io.github.begdebekir.burp.graphqlraider.SelfTest</argument>
+                                <argument>io.github.begdebekir.burp.graphqlauditor.SelfTest</argument>
                             </arguments>
                         </configuration>
                     </execution>

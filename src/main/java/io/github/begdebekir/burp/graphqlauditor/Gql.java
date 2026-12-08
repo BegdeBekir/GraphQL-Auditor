@@ -1,4 +1,4 @@
-package io.github.begdebekir.burp.graphqlraider;
+package io.github.begdebekir.burp.graphqlauditor;
 
 import io.github.begdebekir.burp.common.MiniJson;
 

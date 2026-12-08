@@ -1,11 +1,11 @@
 <div align="center">
 
-# GraphQL-Raider
+# GraphQL-Auditor
 
 **GraphQL security auditor and schema explorer: introspection bypasses, batching, alias overloading, CSRF and query generation.**
 
-[![build](https://github.com/BegdeBekir/GraphQL-Raider/actions/workflows/build.yml/badge.svg)](https://github.com/BegdeBekir/GraphQL-Raider/actions/workflows/build.yml)
-[![release](https://img.shields.io/github/v/release/BegdeBekir/GraphQL-Raider?label=release&color=orange)](https://github.com/BegdeBekir/GraphQL-Raider/releases/latest)
+[![build](https://github.com/BegdeBekir/GraphQL-Auditor/actions/workflows/build.yml/badge.svg)](https://github.com/BegdeBekir/GraphQL-Auditor/actions/workflows/build.yml)
+[![release](https://img.shields.io/github/v/release/BegdeBekir/GraphQL-Auditor?label=release&color=orange)](https://github.com/BegdeBekir/GraphQL-Auditor/releases/latest)
 ![Burp Suite](https://img.shields.io/badge/Burp%20Suite-Montoya%20API-FF6633)
 ![Java](https://img.shields.io/badge/Java-17%2B-007396)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -16,7 +16,7 @@
 
 ---
 
-GraphQL Raider detects GraphQL endpoints, pulls the schema (even when introspection is "disabled" by naive regex
+GraphQL Auditor detects GraphQL endpoints, pulls the schema (even when introspection is "disabled" by naive regex
 filters), and runs a full security audit: introspection, field suggestions, array batching, alias overloading and
 **CSRF through GET / form-encoded requests**. Its schema explorer generates ready-to-send queries for every operation.
 
@@ -34,6 +34,14 @@ filters), and runs a full security audit: introspection, field suggestions, arra
 - **Authorization test** (new in 1.3): right-click → *test operations without credentials*. Every query in the schema is sent with and without the request's Cookie / Authorization / API-key headers; the same data without them is reported. Mutations are only executed when you tick the checkbox.
 - **Reports & saved results** (new in 1.3): *Export report…* (HTML / Markdown with evidence) and results that survive a Burp restart.
 
+## Compared with similar extensions
+
+InQL focuses on schema analysis and query generation. GraphQL Auditor (named GraphQL Raider until v1.3.0; that name belongs to an older, unrelated BApp) adds attack checks:
+
+- **Introspection bypasses** and **schema recovery from field suggestions** when introspection is off.
+- **Authorization test** of every operation with and without credentials, **CSRF** (GET / form POST), batching and alias overloading.
+- **Denial-of-service limits**: field duplication, directive overloading and automatically built deep queries.
+
 ## How it works
 
 The audit sends a series of minimal, well-formed GraphQL documents and inspects JSON responses (`data`, `errors`,
@@ -44,10 +52,10 @@ depth limit.
 
 ### Prebuilt JAR (recommended)
 
-1. Download **`GraphQL-Raider.jar`** from the [latest release](https://github.com/BegdeBekir/GraphQL-Raider/releases/latest).
+1. Download **`GraphQL-Auditor.jar`** from the [latest release](https://github.com/BegdeBekir/GraphQL-Auditor/releases/latest).
 2. In Burp Suite open **Extensions → Installed → Add**.
 3. Set **Extension type** to **Java**, select the downloaded JAR and click **Next**.
-4. The extension loads without errors and a **GraphQL Raider** tab appears in Burp's main window.
+4. The extension loads without errors and a **GraphQL Auditor** tab appears in Burp's main window.
 
 ### Requirements
 
@@ -56,8 +64,8 @@ depth limit.
 
 ## Usage
 
-- Right-click a GraphQL request → **GraphQL Raider: fetch schema (introspection)** → explore operations in the tab.
-- Right-click → **GraphQL Raider: run security checks** for the audit, or let the active scanner do it.
+- Right-click a GraphQL request → **GraphQL Auditor: fetch schema (introspection)** → explore operations in the tab.
+- Right-click → **GraphQL Auditor: run security checks** for the audit, or let the active scanner do it.
 
 ## Settings
 
@@ -85,20 +93,28 @@ Every issue includes a full description, remediation advice and highlighted requ
 
 | Capability | Professional | Community |
 |---|:---:|:---:|
-| GraphQL Raider tab, context menu, results table | ✅ | ✅ |
+| GraphQL Auditor tab, context menu, results table | ✅ | ✅ |
 | Automatic (Proxy-driven) analysis | ✅ | ✅ |
 | Scanner checks & issues in the Dashboard / Target tab | ✅ | — |
 
 Every results table has **Export report…** (an HTML or Markdown report with the request/response evidence of each finding) and *Export CSV*. Results are also saved in the Burp project file and restored when Burp or the extension restarts (Community edition only has temporary projects, so export a report to keep them).
 
+## Security and performance
+
+- **Burp networking only**: every request goes through Burp (upstream proxies, session handling rules and scope apply).
+- **No work on Burp's UI or HTTP threads**: network activity runs in background workers that stop when the extension is unloaded.
+- **Large projects**: evidence is kept in Burp temporary files, site-map walks are limited to the target scope.
+- **Hostile targets**: values from HTTP traffic are never rendered as HTML in the extension's UI, issues or reports.
+- **Offline**: no online service is needed; everything ships in the JAR.
+
 ## Building from source
 
 Requires a JDK **17 or newer** (`javac`, `jar` on `PATH`). Nothing else: the build script downloads the Montoya API from Maven Central,
-compiles, runs the self-tests and writes `build/GraphQL-Raider.jar`.
+compiles, runs the self-tests and writes `build/GraphQL-Auditor.jar`.
 
 ```bash
-git clone https://github.com/BegdeBekir/GraphQL-Raider.git
-cd GraphQL-Raider
+git clone https://github.com/BegdeBekir/GraphQL-Auditor.git
+cd GraphQL-Auditor
 ./build.sh          # Linux, macOS, Git Bash
 ```
 
@@ -112,20 +128,20 @@ The repository is a standard Maven project (`pom.xml`), so it opens directly in 
 *File → Open →* select the cloned folder. The Montoya API is a `provided` dependency — compiled against, never bundled.
 
 ```bash
-mvn package         # compiles, runs the self-tests, writes target/GraphQL-Raider.jar
+mvn package         # compiles, runs the self-tests, writes target/GraphQL-Auditor.jar
 mvn package -DskipTests
 ```
 
-The Java package is `io.github.begdebekir.burp.graphqlraider` (reverse-DNS of the author's GitHub Pages domain), so it never clashes with
+The Java package is `io.github.begdebekir.burp.graphqlauditor` (reverse-DNS of the author's GitHub Pages domain), so it never clashes with
 other extensions loaded in the same Burp instance.
 
 The detection logic lives in plain Java classes that are covered by `src/test/java/.../SelfTest.java`; the same tests run in
-[GitHub Actions](https://github.com/BegdeBekir/GraphQL-Raider/actions) on every push.
+[GitHub Actions](https://github.com/BegdeBekir/GraphQL-Auditor/actions) on every push.
 
 ### Project layout
 
 ```
-src/main/java/io/github/begdebekir/burp/graphqlraider/    extension + detection logic
+src/main/java/io/github/begdebekir/burp/graphqlauditor/    extension + detection logic
 src/main/java/io/github/begdebekir/burp/common/   shared helpers (results table, issues, HTTP, similarity, JSON)
 src/test/java/                               dependency-free self-tests
 pom.xml                                      Maven build (IDE import, `mvn package`)
@@ -147,7 +163,7 @@ build.sh / build.ps1                         one-command build without Maven
 | [HeaderHavoc](https://github.com/BegdeBekir/HeaderHavoc) | CORS misconfiguration & Host header injection scanner |
 | [CachePoison-Probe](https://github.com/BegdeBekir/CachePoison-Probe) | Web cache poisoning & web cache deception |
 | [RaceForge](https://github.com/BegdeBekir/RaceForge) | Race condition / TOCTOU tester (single-packet attack) |
-| **GraphQL-Raider** (this one) | GraphQL security testing & schema explorer |
+| **GraphQL-Auditor** (this one) | GraphQL security testing & schema explorer |
 | [SecretSweep](https://github.com/BegdeBekir/SecretSweep) | Secrets, API keys & endpoint discovery in responses |
 | [TakeoverWatch](https://github.com/BegdeBekir/TakeoverWatch) | Subdomain takeover detection (CNAME + fingerprints) |
 | [UploadBreaker](https://github.com/BegdeBekir/UploadBreaker) | File upload restriction bypass & RCE confirmation |
