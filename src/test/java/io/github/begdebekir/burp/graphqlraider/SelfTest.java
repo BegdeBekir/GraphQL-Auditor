@@ -72,6 +72,15 @@ public class SelfTest {
         T.check("typo probes fall back to common fields", Gql.typoProbes("", null).contains("usr"));
         T.check("typo probes from GET query string", Gql.typoProbes(null, "query=%7Bviewer%7Blogin%7D%7D").contains("viewe"));
         T.check("typo probes skip introspection fields", Gql.typoProbes("{\"query\":\"{__schema{types{name}}}\"}", null).stream().noneMatch(x -> x.startsWith("__sch")));
+        T.check("discovery: __typename answer", Gql.answersGraphQL("{\"data\":{\"__typename\":\"Query\"}}"));
+        T.check("discovery: GraphQL error shape", Gql.answersGraphQL("{\"errors\":[{\"message\":\"Must provide query string.\"}]}"));
+        T.check("discovery: express-graphql GET error", Gql.answersGraphQL("Must provide query string."));
+        T.check("discovery: plain 404 page is not GraphQL", !Gql.answersGraphQL("<html><h1>Not Found</h1></html>"));
+        T.check("discovery: generic JSON error is not GraphQL", !Gql.answersGraphQL("{\"error\":\"not found\",\"status\":404}"));
+        T.eq("IDE: GraphiQL", "GraphiQL", Gql.ide("<div id=\"graphiql\">Loading...</div><script src=\"graphiql.min.js\">"));
+        T.eq("IDE: Playground", "GraphQL Playground", Gql.ide("<title>GraphQL Playground</title>"));
+        T.check("IDE: none", Gql.ide("<html>welcome</html>") == null);
+        T.check("discovery paths include common ones", Gql.DISCOVERY_PATHS.contains("/graphql") && Gql.DISCOVERY_PATHS.contains("/api/graphql"));
         T.done();
     }
 }

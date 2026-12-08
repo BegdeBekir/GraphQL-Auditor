@@ -29,6 +29,7 @@ filters), and runs a full security audit: introspection, field suggestions, arra
 - **CSRF**: checks whether queries / mutations are accepted via **GET** or **`application/x-www-form-urlencoded`** POST.
 - **Schema explorer**: types, queries, mutations, subscriptions; generates full queries with sample variables → Send / Send to Repeater.
 - Active scan check (once per endpoint) + context menu.
+- **Endpoint & IDE discovery** (new in 1.2): one click probes 30 common paths (`/graphql`, `/api/graphql`, `/v1/graphql`, `/query`, `/graphql/console` …) with `{__typename}` and detects exposed **GraphiQL, GraphQL Playground, Altair, Voyager and Apollo Sandbox** IDEs.
 
 ## How it works
 
@@ -70,6 +71,7 @@ Settings are stored with Burp's extension preferences and survive restarts.
 | GraphQL array batching enabled | Low |
 | GraphQL alias overloading allowed | Low |
 | GraphQL field suggestions enabled | Info |
+| GraphQL IDE exposed / GraphQL endpoint discovered | Low / Information |
 
 Every issue includes a full description, remediation advice and highlighted request/response evidence.
 

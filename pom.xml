@@ -7,7 +7,7 @@
 
     <groupId>io.github.begdebekir</groupId>
     <artifactId>graphql-raider</artifactId>
-    <version>1.1.0</version>
+    <version>1.2.0</version>
     <packaging>jar</packaging>
     <name>GraphQL-Raider</name>
     <description>GraphQL security testing and schema explorer</description>

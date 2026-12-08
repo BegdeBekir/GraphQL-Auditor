@@ -68,6 +68,39 @@ public final class Gql {
         return data != null && MiniJson.asObject(data.get("__schema")) != null;
     }
 
+    /** Common locations of GraphQL endpoints and in-browser IDEs. */
+    public static final List<String> DISCOVERY_PATHS = List.of(
+            "/graphql", "/api/graphql", "/graphql/api", "/v1/graphql", "/v2/graphql", "/api/v1/graphql", "/api/v2/graphql", "/graphql/v1",
+            "/gql", "/api/gql", "/query", "/api/query", "/graphql.php", "/graphql/graphql", "/admin/graphql", "/internal/graphql",
+            "/hasura/v1/graphql", "/v1/api/graphql", "/graph", "/api/graph", "/graphiql", "/graphiql.php", "/playground", "/graphql/playground",
+            "/graphql/console", "/altair", "/explorer", "/voyager", "/subscriptions", "/api/subscriptions");
+
+    private static final java.util.regex.Pattern GQL_ERROR = java.util.regex.Pattern.compile(
+            "(?is)\"errors\"\\s*:\\s*\\[\\s*\\{\\s*\"message\"|must provide (a )?query string|GraphQL (operations|requests?) must|"
+                    + "Syntax Error: |Cannot query field|query (is )?missing|POST body missing|no query (string )?(was )?(present|provided)");
+
+    private static final java.util.regex.Pattern IDE = java.util.regex.Pattern.compile(
+            "(?i)graphiql|graphql[- ]playground|GraphQLPlayground|altair-graphql|altair_graphql|graphql-voyager|apollo sandbox|embeddable-sandbox|EmbeddedSandbox");
+
+    /** Does the response come from a GraphQL server (a __typename answer or a GraphQL-style error)? */
+    public static boolean answersGraphQL(String responseBody) {
+        if (responseBody == null || responseBody.isEmpty()) return false;
+        return typenameWorks(responseBody) || GQL_ERROR.matcher(responseBody).find();
+    }
+
+    /** Name of an exposed in-browser GraphQL IDE in an HTML page, or null. */
+    public static String ide(String html) {
+        if (html == null) return null;
+        java.util.regex.Matcher m = IDE.matcher(html);
+        if (!m.find()) return null;
+        String s = m.group().toLowerCase(Locale.ROOT);
+        if (s.contains("graphiql")) return "GraphiQL";
+        if (s.contains("playground")) return "GraphQL Playground";
+        if (s.contains("altair")) return "Altair";
+        if (s.contains("voyager")) return "GraphQL Voyager";
+        return "Apollo Sandbox";
+    }
+
     public static boolean typenameWorks(String responseBody) {
         return responseBody != null && responseBody.replace(" ", "").contains("\"__typename\":\"");
     }

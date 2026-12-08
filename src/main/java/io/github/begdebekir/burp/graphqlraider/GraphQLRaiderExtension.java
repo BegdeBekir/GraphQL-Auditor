@@ -235,6 +235,49 @@ public class GraphQLRaiderExtension implements BurpExtension {
         return issues;
     }
 
+    /**
+     * Probes common GraphQL paths on the host of the selected request: a POST {__typename} (and a GET for IDE pages).
+     * Found endpoints go to the Endpoints table; exposed in-browser IDEs are reported.
+     */
+    void discover(HttpRequestResponse base) {
+        HttpRequest seed = base.request();
+        String origin = Net.origin(seed);
+        int found = 0;
+        for (String path : Gql.DISCOVERY_PATHS) {
+            HttpRequest post = seed.withMethod("POST").withPath(path);
+            post = Net.removeHeaderAll(post, "Content-Type");
+            post = post.withAddedHeader("Content-Type", "application/json").withBody(Gql.body("query{__typename}"));
+            HttpRequestResponse p = Net.send(api, post);
+            boolean api_ = p != null && Gql.answersGraphQL(Net.body(p));
+            HttpRequest get = Net.removeHeaderAll(seed.withMethod("GET").withPath(path).withBody(""), "Content-Type");
+            get = Net.setHeader(get, "Accept", "text/html,application/xhtml+xml,*/*;q=0.8");
+            HttpRequestResponse g = Net.send(api, get);
+            String ide = g != null && Net.status(g) == 200 ? Gql.ide(Net.body(g)) : null;
+            if (!api_ && ide == null) continue;
+            found++;
+            String url = origin + path;
+            if (api_ && seen.add("ep:" + url)) {
+                endpoints.add(new Object[]{n1.incrementAndGet(), "POST", url, "discovered (answers {__typename})"}, ResultsTable.YELLOW, "Request", p);
+            }
+            row(true, url, "Endpoint discovery", (api_ ? "GraphQL endpoint" : "") + (api_ && ide != null ? " + " : "") + (ide != null ? ide + " IDE exposed" : ""),
+                    ide != null ? g : p, ide != null ? ResultsTable.ORANGE : ResultsTable.YELLOW);
+            try {
+                if (ide != null) api.siteMap().add(Issues.issue("GraphQL IDE exposed (" + ide + ")",
+                        "An interactive " + Text.html(ide) + " console is served at " + Issues.code(url) + ". It lets anyone explore and run operations "
+                                + "against the API from a browser, often with the schema documentation built in.",
+                        "Disable the in-browser IDE in production, or restrict it to authenticated internal users.", BG, g,
+                        AuditIssueSeverity.LOW, AuditIssueConfidence.CERTAIN, g));
+                else api.siteMap().add(Issues.issue("GraphQL endpoint discovered",
+                        "The path " + Issues.code(path) + " answers GraphQL requests. Run GraphQL Raider's security checks against it.",
+                        "Make sure every GraphQL endpoint is intended, authenticated and hardened.", BG, p,
+                        AuditIssueSeverity.INFORMATION, AuditIssueConfidence.CERTAIN, p));
+            } catch (Exception ignored) {
+                // Community edition
+            }
+        }
+        api.logging().logToOutput("GraphQL Raider: discovery on " + origin + " probed " + Gql.DISCOVERY_PATHS.size() + " paths, found " + found + ".");
+    }
+
     private void row(boolean toTable, String ep, String check, String result, HttpRequestResponse rr, Color c) {
         if (toTable && checks != null) checks.add(new Object[]{n2.incrementAndGet(), ep, check, result}, c, "Probe", rr);
     }
@@ -345,7 +388,9 @@ public class GraphQLRaiderExtension implements BurpExtension {
                     }
                 }
             })));
-            return List.of(schemaItem, checksItem);
+            JMenuItem discoverItem = new JMenuItem("GraphQL Raider: discover GraphQL endpoints & IDEs on this host");
+            discoverItem.addActionListener(e -> Workers.run(api, pool, () -> discover(sel.get(0))));
+            return List.of(schemaItem, checksItem, discoverItem);
         }
     }
 }
