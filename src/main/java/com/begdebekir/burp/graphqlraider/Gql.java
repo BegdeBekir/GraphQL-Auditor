@@ -1,0 +1,265 @@
+package com.begdebekir.burp.graphqlraider;
+
+import com.begdebekir.burp.common.MiniJson;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/** Pure GraphQL logic: detection, introspection parsing and query generation. */
+public final class Gql {
+    private Gql() {}
+
+    public static final String INTROSPECTION = "query IntrospectionQuery { __schema { queryType { name } mutationType { name } subscriptionType { name } "
+            + "types { kind name description fields(includeDeprecated: true) { name args { name type { ...TypeRef } defaultValue } type { ...TypeRef } } "
+            + "inputFields { name type { ...TypeRef } } enumValues(includeDeprecated: true) { name } } } } "
+            + "fragment TypeRef on __Type { kind name ofType { kind name ofType { kind name ofType { kind name ofType { kind name } } } } }";
+
+    /** Does this request look like a GraphQL call? */
+    public static boolean looksLikeGraphQL(String path, String body) {
+        String p = path == null ? "" : path.toLowerCase(Locale.ROOT);
+        if (p.contains("graphql") || p.contains("/gql") || p.contains("graphiql")) return true;
+        if (body == null || body.isBlank()) return p.contains("query=") && (p.contains("%7b") || p.contains("{"));
+        Object o = MiniJson.tryParse(body);
+        if (o instanceof List<?> l && !l.isEmpty()) o = l.get(0);
+        Map<String, Object> m = MiniJson.asObject(o);
+        if (m == null) return false;
+        Object q = m.get("query");
+        return q instanceof String s && (s.contains("{") || s.trim().startsWith("query") || s.trim().startsWith("mutation"));
+    }
+
+    public static String body(String query) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("query", query);
+        return MiniJson.compact(m);
+    }
+
+    public static String body(String query, Map<String, Object> variables, String opName) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("query", query);
+        if (opName != null) m.put("operationName", opName);
+        if (variables != null && !variables.isEmpty()) m.put("variables", variables);
+        return MiniJson.compact(m);
+    }
+
+    public static String batch(String query, int n) {
+        List<Object> l = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("query", query);
+            l.add(m);
+        }
+        return MiniJson.compact(l);
+    }
+
+    public static String aliases(int n) {
+        StringBuilder sb = new StringBuilder("query {");
+        for (int i = 0; i < n; i++) sb.append(" a").append(i).append(":__typename");
+        return sb.append(" }").toString();
+    }
+
+    /** Introspection answered with a real schema. */
+    public static boolean introspectionWorks(String responseBody) {
+        Map<String, Object> m = MiniJson.asObject(MiniJson.tryParse(responseBody));
+        if (m == null) return responseBody != null && responseBody.contains("\"__schema\"") && responseBody.contains("queryType");
+        Map<String, Object> data = MiniJson.asObject(m.get("data"));
+        return data != null && MiniJson.asObject(data.get("__schema")) != null;
+    }
+
+    public static boolean typenameWorks(String responseBody) {
+        return responseBody != null && responseBody.replace(" ", "").contains("\"__typename\":\"");
+    }
+
+    public static boolean suggestions(String responseBody) {
+        return responseBody != null && responseBody.matches("(?s).*Did you mean.*");
+    }
+
+    /** Batch of n operations answered as an array of n results. */
+    public static boolean batchWorks(String responseBody, int n) {
+        List<Object> l = MiniJson.asList(MiniJson.tryParse(responseBody));
+        return l != null && l.size() == n;
+    }
+
+    public static int aliasCount(String responseBody) {
+        Map<String, Object> m = MiniJson.asObject(MiniJson.tryParse(responseBody));
+        if (m == null) return 0;
+        Map<String, Object> data = MiniJson.asObject(m.get("data"));
+        return data == null ? 0 : data.size();
+    }
+
+    // -------------------------------------------------------------- schema
+
+    public record TypeRef(String kind, String name, TypeRef ofType) {
+        public String named() {
+            return name != null ? name : ofType == null ? "?" : ofType.named();
+        }
+
+        public String sdl() {
+            if (kind == null) return "?";
+            return switch (kind) {
+                case "NON_NULL" -> (ofType == null ? "?" : ofType.sdl()) + "!";
+                case "LIST" -> "[" + (ofType == null ? "?" : ofType.sdl()) + "]";
+                default -> name == null ? "?" : name;
+            };
+        }
+
+        public String baseKind() {
+            return (kind.equals("NON_NULL") || kind.equals("LIST")) && ofType != null ? ofType.baseKind() : kind;
+        }
+    }
+
+    public record Arg(String name, TypeRef type) {}
+
+    public record Field(String name, List<Arg> args, TypeRef type) {}
+
+    public record Type(String kind, String name, List<Field> fields, List<Arg> inputFields, List<String> enumValues) {}
+
+    public record Schema(String queryType, String mutationType, Map<String, Type> types) {}
+
+    public record Operation(String kind, Field field) {
+        public String label() {
+            List<String> a = new ArrayList<>();
+            for (Arg x : field.args()) a.add(x.name() + ": " + x.type().sdl());
+            return kind + " " + field.name() + (a.isEmpty() ? "" : "(" + String.join(", ", a) + ")") + ": " + field.type().sdl();
+        }
+    }
+
+    public static Schema parse(String introspectionResponse) {
+        Map<String, Object> root = MiniJson.asObject(MiniJson.tryParse(introspectionResponse));
+        if (root == null) return null;
+        Map<String, Object> data = MiniJson.asObject(root.get("data"));
+        Map<String, Object> s = data == null ? null : MiniJson.asObject(data.get("__schema"));
+        if (s == null) return null;
+        Map<String, Type> types = new LinkedHashMap<>();
+        List<Object> tl = MiniJson.asList(s.get("types"));
+        if (tl != null) {
+            for (Object o : tl) {
+                Map<String, Object> t = MiniJson.asObject(o);
+                if (t == null || t.get("name") == null) continue;
+                List<Field> fields = new ArrayList<>();
+                List<Object> fl = MiniJson.asList(t.get("fields"));
+                if (fl != null) for (Object f : fl) fields.add(field(MiniJson.asObject(f)));
+                List<Arg> inputs = new ArrayList<>();
+                List<Object> il = MiniJson.asList(t.get("inputFields"));
+                if (il != null) for (Object f : il) inputs.add(arg(MiniJson.asObject(f)));
+                List<String> enums = new ArrayList<>();
+                List<Object> el = MiniJson.asList(t.get("enumValues"));
+                if (el != null) for (Object e : el) enums.add(String.valueOf(MiniJson.asObject(e).get("name")));
+                types.put(String.valueOf(t.get("name")), new Type(String.valueOf(t.get("kind")), String.valueOf(t.get("name")), fields, inputs, enums));
+            }
+        }
+        return new Schema(name(s.get("queryType")), name(s.get("mutationType")), types);
+    }
+
+    private static String name(Object o) {
+        Map<String, Object> m = MiniJson.asObject(o);
+        return m == null || m.get("name") == null ? null : String.valueOf(m.get("name"));
+    }
+
+    private static Field field(Map<String, Object> f) {
+        List<Arg> args = new ArrayList<>();
+        List<Object> al = MiniJson.asList(f.get("args"));
+        if (al != null) for (Object a : al) args.add(arg(MiniJson.asObject(a)));
+        return new Field(String.valueOf(f.get("name")), args, ref(MiniJson.asObject(f.get("type"))));
+    }
+
+    private static Arg arg(Map<String, Object> a) {
+        return new Arg(String.valueOf(a.get("name")), ref(MiniJson.asObject(a.get("type"))));
+    }
+
+    private static TypeRef ref(Map<String, Object> t) {
+        if (t == null) return null;
+        Object n = t.get("name");
+        return new TypeRef(String.valueOf(t.get("kind")), n == null ? null : String.valueOf(n), ref(MiniJson.asObject(t.get("ofType"))));
+    }
+
+    public static List<Operation> operations(Schema s) {
+        List<Operation> out = new ArrayList<>();
+        if (s == null) return out;
+        Type q = s.queryType() == null ? null : s.types().get(s.queryType());
+        if (q != null) for (Field f : q.fields()) out.add(new Operation("query", f));
+        Type m = s.mutationType() == null ? null : s.types().get(s.mutationType());
+        if (m != null) for (Field f : m.fields()) out.add(new Operation("mutation", f));
+        return out;
+    }
+
+    /** Ready-to-send query for one operation, with variables and a scalar selection set. */
+    public static String generate(Schema s, Operation op, Map<String, Object> variablesOut) {
+        StringBuilder vars = new StringBuilder();
+        StringBuilder args = new StringBuilder();
+        for (Arg a : op.field().args()) {
+            if (vars.length() > 0) { vars.append(", "); args.append(", "); }
+            vars.append('$').append(a.name()).append(": ").append(a.type().sdl());
+            args.append(a.name()).append(": $").append(a.name());
+            variablesOut.put(a.name(), sample(s, a.type(), 0));
+        }
+        String opName = Character.toUpperCase(op.field().name().charAt(0)) + op.field().name().substring(1);
+        return op.kind() + " " + opName + (vars.length() > 0 ? "(" + vars + ")" : "") + " { " + op.field().name()
+                + (args.length() > 0 ? "(" + args + ")" : "") + selection(s, op.field().type(), 0) + " }";
+    }
+
+    static String selection(Schema s, TypeRef t, int depth) {
+        if (t == null) return "";
+        String k = t.baseKind();
+        if (!k.equals("OBJECT") && !k.equals("INTERFACE") && !k.equals("UNION")) return "";
+        Type type = s.types().get(t.named());
+        if (type == null || type.fields().isEmpty()) return " { __typename }";
+        List<String> parts = new ArrayList<>();
+        for (Field f : type.fields()) {
+            String fk = f.type().baseKind();
+            boolean requiredArgs = f.args().stream().anyMatch(a -> a.type().kind().equals("NON_NULL"));
+            if (requiredArgs) continue;
+            if (fk.equals("SCALAR") || fk.equals("ENUM")) parts.add(f.name());
+            else if (depth < 1) {
+                String sub = selection(s, f.type(), depth + 1);
+                if (!sub.isEmpty() && !sub.equals(" { __typename }")) parts.add(f.name() + sub);
+            }
+            if (parts.size() >= 25) break;
+        }
+        if (parts.isEmpty()) parts.add("__typename");
+        return " { " + String.join(" ", parts) + " }";
+    }
+
+    static Object sample(Schema s, TypeRef t, int depth) {
+        if (t == null) return null;
+        if (t.kind().equals("NON_NULL")) return sample(s, t.ofType(), depth);
+        if (t.kind().equals("LIST")) {
+            List<Object> l = new ArrayList<>();
+            l.add(sample(s, t.ofType(), depth));
+            return l;
+        }
+        String n = t.name() == null ? "" : t.name();
+        switch (n) {
+            case "Int", "Long": return 1L;
+            case "Float": return 1.0;
+            case "Boolean": return Boolean.TRUE;
+            case "ID": return "1";
+            case "String": return "test";
+            default: break;
+        }
+        Type type = s.types().get(n);
+        if (type == null) return "test";
+        if (type.kind().equals("ENUM")) return type.enumValues().isEmpty() ? "" : type.enumValues().get(0);
+        if (type.kind().equals("INPUT_OBJECT") && depth < 3) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            for (Arg f : type.inputFields()) m.put(f.name(), sample(s, f.type(), depth + 1));
+            return m;
+        }
+        return "test";
+    }
+
+    /** Field names that hint at sensitive data or dangerous actions. */
+    public static List<String> interesting(Schema s) {
+        List<String> out = new ArrayList<>();
+        for (Operation op : operations(s)) {
+            String n = op.field().name().toLowerCase(Locale.ROOT);
+            if (n.matches(".*(admin|debug|internal|delete|remove|update.*(role|user|password|email)|reset|token|secret|password|"
+                    + "impersonat|sudo|exec|upload|import|export|config|setting|flag|grant|permission|role|user[s]?$|all.*user|system).*")) {
+                out.add(op.label());
+            }
+        }
+        return out;
+    }
+}

@@ -1,0 +1,72 @@
+package com.begdebekir.burp.graphqlraider;
+
+import com.begdebekir.burp.common.MiniJson;
+import com.begdebekir.burp.test.T;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+public class SelfTest {
+    static final String SCHEMA = """
+            {"data":{"__schema":{
+              "queryType":{"name":"Query"},"mutationType":{"name":"Mutation"},"subscriptionType":null,
+              "types":[
+                {"kind":"OBJECT","name":"Query","fields":[
+                  {"name":"user","args":[{"name":"id","type":{"kind":"NON_NULL","name":null,"ofType":{"kind":"SCALAR","name":"ID","ofType":null}},"defaultValue":null}],
+                   "type":{"kind":"OBJECT","name":"User","ofType":null}},
+                  {"name":"allUsers","args":[],"type":{"kind":"LIST","name":null,"ofType":{"kind":"OBJECT","name":"User","ofType":null}}}
+                ],"inputFields":null,"enumValues":null},
+                {"kind":"OBJECT","name":"Mutation","fields":[
+                  {"name":"updateUserRole","args":[{"name":"input","type":{"kind":"NON_NULL","name":null,"ofType":{"kind":"INPUT_OBJECT","name":"RoleInput","ofType":null}},"defaultValue":null}],
+                   "type":{"kind":"OBJECT","name":"User","ofType":null}}
+                ],"inputFields":null,"enumValues":null},
+                {"kind":"OBJECT","name":"User","fields":[
+                  {"name":"id","args":[],"type":{"kind":"SCALAR","name":"ID","ofType":null}},
+                  {"name":"email","args":[],"type":{"kind":"SCALAR","name":"String","ofType":null}},
+                  {"name":"role","args":[],"type":{"kind":"ENUM","name":"Role","ofType":null}},
+                  {"name":"friends","args":[],"type":{"kind":"LIST","name":null,"ofType":{"kind":"OBJECT","name":"User","ofType":null}}}
+                ],"inputFields":null,"enumValues":null},
+                {"kind":"INPUT_OBJECT","name":"RoleInput","fields":null,"inputFields":[
+                  {"name":"userId","type":{"kind":"SCALAR","name":"ID","ofType":null}},
+                  {"name":"role","type":{"kind":"ENUM","name":"Role","ofType":null}}],"enumValues":null},
+                {"kind":"ENUM","name":"Role","fields":null,"inputFields":null,"enumValues":[{"name":"USER"},{"name":"ADMIN"}]}
+              ]}}}
+            """;
+
+    public static void main(String[] args) {
+        T.check("path detection", Gql.looksLikeGraphQL("/api/graphql", ""));
+        T.check("body detection", Gql.looksLikeGraphQL("/api", "{\"query\":\"query { me { id } }\"}"));
+        T.check("batched body detection", Gql.looksLikeGraphQL("/api", "[{\"query\":\"{ me { id } }\"}]"));
+        T.check("normal JSON is not GraphQL", !Gql.looksLikeGraphQL("/api/users", "{\"name\":\"x\"}"));
+
+        T.check("introspection works", Gql.introspectionWorks(SCHEMA));
+        T.check("introspection blocked", !Gql.introspectionWorks("{\"errors\":[{\"message\":\"introspection disabled\"}]}"));
+        T.check("suggestions", Gql.suggestions("{\"errors\":[{\"message\":\"Cannot query field '__typenam'. Did you mean '__typename'?\"}]}"));
+        T.check("batch", Gql.batchWorks("[{\"data\":{}},{\"data\":{}},{\"data\":{}}]", 3));
+        T.eq("alias count", 3, Gql.aliasCount("{\"data\":{\"a0\":\"Query\",\"a1\":\"Query\",\"a2\":\"Query\"}}"));
+        T.check("typename", Gql.typenameWorks("{\"data\":{\"__typename\":\"Query\"}}"));
+        T.check("aliases query", Gql.aliases(3).equals("query { a0:__typename a1:__typename a2:__typename }"));
+        T.check("batch body parses", MiniJson.asList(MiniJson.tryParse(Gql.batch("{a}", 2))).size() == 2);
+
+        Gql.Schema s = Gql.parse(SCHEMA);
+        T.check("schema parsed", s != null);
+        T.eq("types", 5, s.types().size());
+        List<Gql.Operation> ops = Gql.operations(s);
+        T.eq("operations", 3, ops.size());
+        T.eq("label", "query user(id: ID!): User", ops.get(0).label());
+
+        Map<String, Object> vars = new LinkedHashMap<>();
+        String q = Gql.generate(s, ops.get(0), vars);
+        T.eq("generated query", "query User($id: ID!) { user(id: $id) { id email role friends { id email role } } }", q);
+        T.eq("variable sample", "1", vars.get("id"));
+
+        vars.clear();
+        String m = Gql.generate(s, ops.get(2), vars);
+        T.check("mutation generated", m.startsWith("mutation UpdateUserRole($input: RoleInput!)"));
+        T.eq("input object sample", "{\"userId\":\"1\",\"role\":\"USER\"}", MiniJson.compact(vars.get("input")));
+        T.check("interesting operations flagged", Gql.interesting(s).stream().anyMatch(x -> x.contains("updateUserRole")));
+        T.check("allUsers flagged", Gql.interesting(s).stream().anyMatch(x -> x.contains("allUsers")));
+        T.done();
+    }
+}
