@@ -391,4 +391,46 @@ public final class Gql {
         }
         return out;
     }
+
+    /** Database / back-end error signatures that leak through GraphQL "errors" when an argument breaks a query. */
+    static final Map<String, java.util.regex.Pattern> DB_ERRORS = new java.util.LinkedHashMap<>();
+
+    static {
+        DB_ERRORS.put("MySQL / MariaDB", java.util.regex.Pattern.compile("(?i)you have an error in your sql syntax|mysql_fetch|mariadb server version|SQLSTATE\\[42000\\]"));
+        DB_ERRORS.put("PostgreSQL", java.util.regex.Pattern.compile("(?i)syntax error at or near|unterminated quoted string at or near|pg_query\\(|PSQLException"));
+        DB_ERRORS.put("Microsoft SQL Server", java.util.regex.Pattern.compile("(?i)unclosed quotation mark after the character string|incorrect syntax near|SqlException"));
+        DB_ERRORS.put("Oracle", java.util.regex.Pattern.compile("ORA-0(0933|1756|0923)|quoted string not properly terminated"));
+        DB_ERRORS.put("SQLite", java.util.regex.Pattern.compile("(?i)SQLITE_ERROR|sqlite3\\.OperationalError|unrecognized token:"));
+        DB_ERRORS.put("Generic SQL", java.util.regex.Pattern.compile("(?i)SequelizeDatabaseError|QueryFailedError|PrismaClientKnownRequestError|org\\.hibernate\\.|SQLSyntaxErrorException"));
+        DB_ERRORS.put("MongoDB", java.util.regex.Pattern.compile("(?i)MongoServerError|MongoError|\\$where|BSONTypeError|CastError: Cast to ObjectId failed"));
+    }
+
+    /** Back-end engine whose error signature is in body but not in the baseline; null when none. */
+    public static String dbError(String body, String baseline) {
+        if (body == null) return null;
+        for (Map.Entry<String, java.util.regex.Pattern> e : DB_ERRORS.entrySet())
+            if (e.getValue().matcher(body).find() && (baseline == null || !e.getValue().matcher(baseline).find())) return e.getKey();
+        return null;
+    }
+
+    /** Offsets [start, end) of the contents of string literals in a GraphQL document (block strings are skipped). */
+    public static List<int[]> stringLiterals(String query) {
+        List<int[]> out = new ArrayList<>();
+        if (query == null) return out;
+        int i = 0;
+        while (i < query.length()) {
+            char c = query.charAt(i);
+            if (c == '#') { while (i < query.length() && query.charAt(i) != '\n') i++; continue; }
+            if (query.startsWith("\"\"\"", i)) { int e = query.indexOf("\"\"\"", i + 3); i = e < 0 ? query.length() : e + 3; continue; }
+            if (c == '"') {
+                int start = i + 1, j = start;
+                while (j < query.length() && query.charAt(j) != '"') j += query.charAt(j) == '\\' ? 2 : 1;
+                if (j <= query.length()) out.add(new int[]{start, Math.min(j, query.length())});
+                i = j + 1;
+                continue;
+            }
+            i++;
+        }
+        return out;
+    }
 }

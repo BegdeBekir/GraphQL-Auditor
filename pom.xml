@@ -7,7 +7,7 @@
 
     <groupId>io.github.begdebekir</groupId>
     <artifactId>graphql-auditor</artifactId>
-    <version>1.3.1</version>
+    <version>1.4.0</version>
     <packaging>jar</packaging>
     <name>GraphQL-Auditor</name>
     <description>GraphQL security testing and schema explorer</description>

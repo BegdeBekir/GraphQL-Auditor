@@ -248,6 +248,67 @@ public class GraphQLAuditorExtension implements BurpExtension {
         }
         // 6. Denial of service: cost / depth limits
         issues.addAll(dos(base, http, toTable, ep));
+        // 7. Injection in the arguments of the observed operation
+        issues.addAll(injection(base, http, toTable));
+        return issues;
+    }
+
+    /**
+     * Argument injection: every string argument of the selected operation (inline literals and string variables) gets a single
+     * quote. A database error in the response that the original request does not show, which disappears again with a doubled
+     * quote (balanced), means the value is concatenated into a SQL / NoSQL query inside the resolver.
+     */
+    List<AuditIssue> injection(HttpRequestResponse base, Http http, boolean toTable) {
+        List<AuditIssue> issues = new ArrayList<>();
+        HttpRequest req = base.request();
+        String ep = Net.origin(req) + req.pathWithoutQuery();
+        java.util.Map<String, Object> doc = io.github.begdebekir.burp.common.MiniJson.asObject(io.github.begdebekir.burp.common.MiniJson.tryParse(req.bodyToString()));
+        String query = doc != null && doc.get("query") instanceof String qs ? qs : null;
+        if (query == null) return issues;
+        java.util.Map<String, Object> vars = io.github.begdebekir.burp.common.MiniJson.asObject(doc.get("variables"));
+        String op = doc.get("operationName") instanceof String o ? o : null;
+        String baseline = Net.body(Net.ok(base) ? base : Net.send(http, req));
+        List<String[]> targets = new ArrayList<>(); // label, kind, key/index
+        List<int[]> lits = Gql.stringLiterals(query);
+        for (int k = 0; k < lits.size() && k < 10; k++)
+            targets.add(new String[]{"literal \"" + Text.truncate(query.substring(lits.get(k)[0], lits.get(k)[1]), 30) + "\"", "lit", String.valueOf(k)});
+        if (vars != null) for (java.util.Map.Entry<String, Object> v : vars.entrySet())
+            if (v.getValue() instanceof String && targets.size() < 20) targets.add(new String[]{"variable $" + v.getKey(), "var", v.getKey()});
+        for (String[] t : targets) {
+            java.util.function.Function<String, String> build = suffix -> {
+                if (t[1].equals("lit")) {
+                    int[] r = lits.get(Integer.parseInt(t[2]));
+                    return Gql.body(query.substring(0, r[1]) + suffix.replace("\\", "\\\\").replace("\"", "\\\"") + query.substring(r[1]), vars, op);
+                }
+                java.util.Map<String, Object> v2 = new LinkedHashMap<>(vars);
+                v2.put(t[2], vars.get(t[2]) + suffix);
+                return Gql.body(query, v2, op);
+            };
+            String quote = "'";
+            HttpRequestResponse broken = Net.send(http, jsonPost(req, build.apply(quote)));
+            String engine = broken == null ? null : Gql.dbError(Net.body(broken), baseline);
+            if (engine == null) {
+                quote = "\"";
+                broken = Net.send(http, jsonPost(req, build.apply(quote)));
+                engine = broken == null ? null : Gql.dbError(Net.body(broken), baseline);
+            }
+            if (engine == null) {
+                row(toTable, ep, "Injection: " + t[0], "no database error", broken, null);
+                continue;
+            }
+            HttpRequestResponse balanced = Net.send(http, jsonPost(req, build.apply(quote + quote)));
+            boolean confirmed = balanced != null && Gql.dbError(Net.body(balanced), baseline) == null;
+            row(toTable, ep, "Injection: " + t[0], (confirmed ? "SQL/NoSQL INJECTION — " : "database error — ") + engine
+                    + (confirmed ? " (error disappears with a balanced quote)" : ""), broken, confirmed ? ResultsTable.RED : ResultsTable.ORANGE);
+            issues.add(Issues.issue("GraphQL argument injection (" + engine + ")",
+                    "Adding a quote to the " + Text.html(t[0]) + " of the operation produced a <b>" + Text.html(engine) + "</b> error that the original request does not show"
+                            + (confirmed ? ", and a doubled quote makes it disappear again: the value is concatenated into a database query inside the resolver." : ".")
+                            + "<br><br>Continue with Burp Scanner or sqlmap on this request (mark the argument as the injection point).",
+                    "Use parameterised queries / the ORM's bound parameters in every resolver; never build queries by string concatenation. "
+                            + "Do not return raw database errors in GraphQL error messages.",
+                    BG, base, AuditIssueSeverity.HIGH, confirmed ? AuditIssueConfidence.FIRM : AuditIssueConfidence.TENTATIVE,
+                    broken, balanced));
+        }
         return issues;
     }
 
@@ -523,7 +584,17 @@ public class GraphQLAuditorExtension implements BurpExtension {
             discoverItem.addActionListener(e -> Workers.run(api, pool, () -> discover(sel.get(0))));
             JMenuItem authItem = new JMenuItem("GraphQL Auditor: test operations without credentials (authorization)");
             authItem.addActionListener(e -> Workers.run(api, pool, () -> authorization(sel.get(0))));
-            return List.of(schemaItem, checksItem, discoverItem, authItem);
+            JMenuItem injItem = new JMenuItem("GraphQL Auditor: test arguments for SQL / NoSQL injection");
+            injItem.addActionListener(e -> sel.forEach(rr -> Workers.run(api, pool, () -> {
+                for (AuditIssue i : injection(rr, api.http(), true)) {
+                    try {
+                        api.siteMap().add(i);
+                    } catch (Exception ignored) {
+                        // Community edition
+                    }
+                }
+            })));
+            return List.of(schemaItem, checksItem, discoverItem, authItem, injItem);
         }
     }
 }
