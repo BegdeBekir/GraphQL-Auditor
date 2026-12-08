@@ -308,6 +308,77 @@ public final class Gql {
         return "test";
     }
 
+    // ------------------------------------------------ denial of service probes
+
+    /** The same field repeated n times (no aliases): servers without a cost limit resolve every copy. */
+    public static String fieldDuplication(int n) {
+        return "query{" + "__typename ".repeat(n) + "}";
+    }
+
+    /** One field carrying n unknown directives: vulnerable servers produce one validation error per directive. */
+    public static String directives(int n) {
+        return "query{__typename" + " @raider".repeat(n) + "}";
+    }
+
+    /** Number of entries in the response's errors array (0 when there is none). */
+    public static int errorCount(String responseBody) {
+        Map<String, Object> root = MiniJson.asObject(MiniJson.tryParse(responseBody));
+        List<Object> errors = root == null ? null : MiniJson.asList(root.get("errors"));
+        return errors == null ? 0 : errors.size();
+    }
+
+    /** True when data.{field} is present and not null. */
+    public static boolean hasData(String responseBody, String field) {
+        Map<String, Object> root = MiniJson.asObject(MiniJson.tryParse(responseBody));
+        Map<String, Object> data = root == null ? null : MiniJson.asObject(root.get("data"));
+        return data != null && data.get(field) != null;
+    }
+
+    /**
+     * A query nested {@code depth} levels through a cycle in the schema (e.g. users → friends → friends …), or null when the
+     * schema has no reachable cycle. Accepted at depth 10+ means there is no depth limit: exponential work for the server.
+     */
+    public static String deepQuery(Schema s, int depth) {
+        Type q = s == null || s.queryType() == null ? null : s.types().get(s.queryType());
+        if (q == null) return null;
+        for (Field root : q.fields()) {
+            if (root.args().stream().anyMatch(a -> a.type().kind().equals("NON_NULL"))) continue;
+            String start = objectName(s, root.type());
+            if (start == null) continue;
+            List<String> cycle = cycleFrom(s, start);
+            if (cycle == null) continue;
+            StringBuilder open = new StringBuilder("query{" + root.name());
+            int levels = 0;
+            for (int i = 0; levels < depth; i = (i + 1) % cycle.size(), levels++) open.append('{').append(cycle.get(i));
+            return open.append("{__typename}").append("}".repeat(levels)).append('}').toString();
+        }
+        return null;
+    }
+
+    private static String objectName(Schema s, TypeRef t) {
+        if (t == null || !t.baseKind().equals("OBJECT")) return null;
+        return t.named();
+    }
+
+    /** Field names leading from type {@code start} back to itself (length 1 or 2), or null. */
+    private static List<String> cycleFrom(Schema s, String start) {
+        Type t = s.types().get(start);
+        if (t == null) return null;
+        for (Field f : t.fields()) {
+            if (f.args().stream().anyMatch(a -> a.type().kind().equals("NON_NULL"))) continue;
+            String next = objectName(s, f.type());
+            if (next == null) continue;
+            if (next.equals(start)) return List.of(f.name());
+            Type n = s.types().get(next);
+            if (n == null) continue;
+            for (Field g : n.fields()) {
+                if (g.args().stream().anyMatch(a -> a.type().kind().equals("NON_NULL"))) continue;
+                if (start.equals(objectName(s, g.type()))) return List.of(f.name(), g.name());
+            }
+        }
+        return null;
+    }
+
     /** Field names that hint at sensitive data or dangerous actions. */
     public static List<String> interesting(Schema s) {
         List<String> out = new ArrayList<>();

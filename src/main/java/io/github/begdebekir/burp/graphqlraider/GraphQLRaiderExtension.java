@@ -28,6 +28,7 @@ import io.github.begdebekir.burp.common.MiniJson;
 import io.github.begdebekir.burp.common.Net;
 import io.github.begdebekir.burp.common.ResultsTable;
 import io.github.begdebekir.burp.common.Text;
+import io.github.begdebekir.burp.common.Similarity;
 import io.github.begdebekir.burp.common.Ui;
 import io.github.begdebekir.burp.common.Workers;
 
@@ -67,6 +68,10 @@ public class GraphQLRaiderExtension implements BurpExtension {
     private HttpResponseEditor responseView;
     private volatile Gql.Schema schema;
     private volatile HttpRequest schemaTemplate;
+    private JCheckBox includeMutations;
+
+    /** Credentials removed for the authorization test. */
+    static final String[] AUTH_HEADERS = {"Cookie", "Authorization", "X-Api-Key", "X-Auth-Token", "X-Access-Token"};
 
     @Override
     public void initialize(MontoyaApi api) {
@@ -87,9 +92,11 @@ public class GraphQLRaiderExtension implements BurpExtension {
     private JComponent buildUi() {
         endpoints = new ResultsTable(api, new String[]{"#", "Method", "Endpoint", "Operation"},
                 new Class<?>[]{Integer.class, String.class, String.class, String.class});
+        endpoints.persistIn("endpoints");
         endpoints.setColumnWidths(40, 60, 420, 300);
         checks = new ResultsTable(api, new String[]{"#", "Endpoint", "Check", "Result"},
                 new Class<?>[]{Integer.class, String.class, String.class, String.class});
+        checks.persistIn("checks");
         checks.setColumnWidths(40, 380, 260, 360);
 
         Font mono = Ui.mono(api);
@@ -122,13 +129,19 @@ public class GraphQLRaiderExtension implements BurpExtension {
         schemaPanel.add(schemaInfo, BorderLayout.NORTH);
         schemaPanel.add(explorer, BorderLayout.CENTER);
 
+        includeMutations = new JCheckBox("Authorization test also runs mutations (they are EXECUTED — test systems only)", false);
+        JPanel checksPanel = new JPanel(new BorderLayout());
+        checksPanel.add(Ui.row(includeMutations), BorderLayout.NORTH);
+        checksPanel.add(checks, BorderLayout.CENTER);
+
         JTabbedPane tabs = new JTabbedPane();
         tabs.addTab("Endpoints", endpoints);
-        tabs.addTab("Security checks", checks);
+        tabs.addTab("Security checks", checksPanel);
         tabs.addTab("Schema explorer", schemaPanel);
         JPanel root = new JPanel(new BorderLayout());
         root.add(Ui.header("GraphQL Raider",
-                "Collects GraphQL endpoints from Proxy traffic, runs security checks (introspection, suggestions, batching, alias overloading, GET/form CSRF) "
+                "Collects GraphQL endpoints from Proxy traffic, runs security checks (introspection, suggestions, batching, alias overloading, GET/form CSRF, "
+                        + "depth / cost / directive limits), tests every operation without credentials "
                         + "and turns an introspected schema into ready-to-send queries."), BorderLayout.NORTH);
         root.add(tabs, BorderLayout.CENTER);
         return root;
@@ -232,7 +245,124 @@ public class GraphQLRaiderExtension implements BurpExtension {
                     "Only accept application/json POST bodies, reject GET for mutations, and use SameSite cookies plus CSRF tokens.", BG, base,
                     cookies && formOk ? AuditIssueSeverity.MEDIUM : AuditIssueSeverity.LOW, AuditIssueConfidence.FIRM, formOk ? f : g));
         }
+        // 6. Denial of service: cost / depth limits
+        issues.addAll(dos(base, http, toTable, ep));
         return issues;
+    }
+
+    /** Introspection with the usual filter bypass (newline after __schema); null when both fail. */
+    Gql.Schema introspect(HttpRequest req, Http http) {
+        for (String q : new String[]{Gql.INTROSPECTION, Gql.INTROSPECTION.replace("__schema {", "__schema\n{")}) {
+            HttpRequestResponse rr = Net.send(http, jsonPost(req, Gql.body(q)));
+            Gql.Schema s = rr == null ? null : Gql.parse(Net.body(rr));
+            if (s != null) return s;
+        }
+        return null;
+    }
+
+    List<AuditIssue> dos(HttpRequestResponse base, Http http, boolean toTable, String ep) {
+        List<AuditIssue> issues = new ArrayList<>();
+        HttpRequest req = base.request();
+        HttpRequestResponse dup = Net.send(http, jsonPost(req, Gql.body(Gql.fieldDuplication(500))));
+        boolean dupOk = dup != null && Gql.hasData(Net.body(dup), "__typename") && Gql.errorCount(Net.body(dup)) == 0;
+        row(toTable, ep, "Field duplication (500 × __typename)", dupOk ? "EXECUTED — no cost limit" : "rejected / limited", dup, dupOk ? ResultsTable.YELLOW : null);
+        if (dupOk) issues.add(Issues.issue("GraphQL field duplication not limited",
+                "A query repeating the same field 500 times was executed. Without a query cost limit an attacker can repeat an expensive field "
+                        + "thousands of times in one small request (resource exhaustion).",
+                "Enforce a query cost / complexity limit and reject duplicated fields beyond a small number.", BG, base,
+                AuditIssueSeverity.INFORMATION, AuditIssueConfidence.CERTAIN, dup));
+
+        HttpRequestResponse dir = Net.send(http, jsonPost(req, Gql.body(Gql.directives(200))));
+        int errs = dir == null ? 0 : Gql.errorCount(Net.body(dir));
+        boolean dirOk = errs >= 100;
+        row(toTable, ep, "Directive overloading (200 directives)", dirOk ? "PROCESSED — " + errs + " errors returned" : "limited (" + errs + " errors)", dir, dirOk ? ResultsTable.YELLOW : null);
+        if (dirOk) issues.add(Issues.issue("GraphQL directive overloading",
+                "A query with 200 directives on one field produced " + errs + " validation errors: every directive is processed. Large numbers of "
+                        + "directives make parsing and validation expensive (CPU exhaustion, e.g. CVE-2022-37734 style attacks).",
+                "Limit the number of directives per field / query and stop validation after a few errors.", BG, base,
+                AuditIssueSeverity.LOW, AuditIssueConfidence.FIRM, dir));
+
+        Gql.Schema s = introspect(req, http);
+        String deep = s == null ? null : Gql.deepQuery(s, 12);
+        if (deep == null) {
+            row(toTable, ep, "Query depth (cyclic schema)", s == null ? "skipped: schema unavailable" : "skipped: no cycle in the schema", null, null);
+        } else {
+            HttpRequestResponse d = Net.send(http, jsonPost(req, Gql.body(deep)));
+            boolean deepOk = d != null && Net.body(d).contains("\"data\"") && Gql.errorCount(Net.body(d)) == 0;
+            row(toTable, ep, "Query depth (12 levels through a cycle)", deepOk ? "EXECUTED — no depth limit" : "rejected / limited", d, deepOk ? ResultsTable.YELLOW : null);
+            if (deepOk) issues.add(Issues.issue("GraphQL query depth not limited",
+                    "The schema contains a cycle and a query nested 12 levels deep through it was executed: " + Issues.code(Text.truncate(deep, 160))
+                            + ". Each level can multiply the work done by the server, so a single request can exhaust it.",
+                    "Enforce a maximum query depth (typically 7–10) and a cost limit.", BG, base,
+                    AuditIssueSeverity.LOW, AuditIssueConfidence.CERTAIN, d));
+        }
+        return issues;
+    }
+
+    /**
+     * Authorization: every query of the introspected schema is sent with the selected request's credentials and without
+     * them. The same data without credentials means the operation is not protected. Mutations are only run (without
+     * credentials) when the user ticked the checkbox, because they change data.
+     */
+    void authorization(HttpRequestResponse base) {
+        HttpRequest req = base.request();
+        String ep = Net.origin(req) + req.pathWithoutQuery();
+        boolean hasCreds = false;
+        HttpRequest anon = req;
+        for (String h : AUTH_HEADERS) {
+            if (req.hasHeader(h)) hasCreds = true;
+            anon = Net.removeHeaderAll(anon, h);
+        }
+        if (!hasCreds) {
+            row(true, ep, "Authorization", "skipped: the selected request carries no Cookie / Authorization / API key", base, null);
+            return;
+        }
+        Gql.Schema s = introspect(req, api.http());
+        if (s == null) {
+            row(true, ep, "Authorization", "skipped: introspection is disabled (no schema to test)", base, null);
+            return;
+        }
+        boolean mutations = includeMutations != null && includeMutations.isSelected();
+        int tested = 0, open = 0;
+        for (Gql.Operation op : Gql.operations(s)) {
+            boolean mutation = op.kind().equals("mutation");
+            if (mutation && !mutations) continue;
+            Map<String, Object> vars = new LinkedHashMap<>();
+            String q = Gql.generate(s, op, vars);
+            String body = Gql.body(q, vars, null);
+            String field = op.field().name();
+            HttpRequestResponse authed = mutation ? null : Net.send(api, jsonPost(req, body));
+            if (!mutation && (authed == null || !Gql.hasData(Net.body(authed), field))) {
+                row(true, ep, "Authorization: query " + field, "skipped: no data even with credentials", authed, null);
+                continue;
+            }
+            tested++;
+            HttpRequestResponse un = Net.send(api, jsonPost(anon, body));
+            boolean unData = un != null && Gql.hasData(Net.body(un), field) && Gql.errorCount(Net.body(un)) == 0;
+            boolean same = mutation ? unData : unData && Similarity.samePage(Net.status(authed), Net.body(authed), Net.status(un), Net.body(un), 0.92);
+            if (same) open++;
+            LinkedHashMap<String, HttpRequestResponse> msgs = new LinkedHashMap<>();
+            if (authed != null) msgs.put("With credentials", authed);
+            if (un != null) msgs.put("Without credentials", un);
+            if (checks != null) checks.add(new Object[]{n2.incrementAndGet(), ep, "Authorization: " + op.kind() + " " + field,
+                            same ? (mutation ? "EXECUTED WITHOUT CREDENTIALS" : "BYPASSED — same data without credentials")
+                                    : unData ? "partial data without credentials (review)" : "enforced"},
+                    same ? ResultsTable.RED : unData ? ResultsTable.ORANGE : null, msgs);
+            if (!same) continue;
+            try {
+                api.siteMap().add(Issues.issue("GraphQL " + op.kind() + " accessible without authentication: " + field,
+                        "The " + op.kind() + " " + Issues.code(op.label()) + " was sent without the request's credentials ("
+                                + String.join(", ", AUTH_HEADERS) + " removed) and "
+                                + (mutation ? "was <b>executed</b>: data can be changed by anyone." : "returned the same data as with them.")
+                                + "<br><br>Query: " + Issues.code(Text.truncate(q, 300)),
+                        "Check authentication and authorization in every resolver (or a shared middleware), not only at the HTTP layer of selected routes.",
+                        BG, un, mutation ? AuditIssueSeverity.HIGH : AuditIssueSeverity.MEDIUM, AuditIssueConfidence.FIRM, authed, un));
+            } catch (Exception ignored) {
+                // Community edition
+            }
+        }
+        api.logging().logToOutput("GraphQL Raider: authorization test on " + ep + " — " + tested + " operation(s) tested, " + open + " accessible without credentials"
+                + (mutations ? "." : " (mutations skipped; tick the checkbox to include them)."));
     }
 
     /**
@@ -390,7 +520,9 @@ public class GraphQLRaiderExtension implements BurpExtension {
             })));
             JMenuItem discoverItem = new JMenuItem("GraphQL Raider: discover GraphQL endpoints & IDEs on this host");
             discoverItem.addActionListener(e -> Workers.run(api, pool, () -> discover(sel.get(0))));
-            return List.of(schemaItem, checksItem, discoverItem);
+            JMenuItem authItem = new JMenuItem("GraphQL Raider: test operations without credentials (authorization)");
+            authItem.addActionListener(e -> Workers.run(api, pool, () -> authorization(sel.get(0))));
+            return List.of(schemaItem, checksItem, discoverItem, authItem);
         }
     }
 }

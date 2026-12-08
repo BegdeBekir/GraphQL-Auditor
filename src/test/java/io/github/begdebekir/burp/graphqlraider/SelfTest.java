@@ -81,6 +81,27 @@ public class SelfTest {
         T.eq("IDE: Playground", "GraphQL Playground", Gql.ide("<title>GraphQL Playground</title>"));
         T.check("IDE: none", Gql.ide("<html>welcome</html>") == null);
         T.check("discovery paths include common ones", Gql.DISCOVERY_PATHS.contains("/graphql") && Gql.DISCOVERY_PATHS.contains("/api/graphql"));
+        // DoS helpers
+        T.eq("field duplication repeats the field", 500, Gql.fieldDuplication(500).split("__typename", -1).length - 1);
+        T.check("directive overloading carries the directives", Gql.directives(3).equals("query{__typename @raider @raider @raider}"));
+        T.eq("error count", 2, Gql.errorCount("{\"errors\":[{\"message\":\"a\"},{\"message\":\"b\"}]}"));
+        T.eq("no errors", 0, Gql.errorCount("{\"data\":{\"__typename\":\"Query\"}}"));
+        T.check("hasData true", Gql.hasData("{\"data\":{\"users\":[]}}", "users"));
+        T.check("hasData false for null", !Gql.hasData("{\"data\":{\"user\":null}}", "user"));
+        Gql.TypeRef userRef = new Gql.TypeRef("OBJECT", "User", null);
+        Gql.TypeRef usersRef = new Gql.TypeRef("LIST", null, userRef);
+        Gql.Type query = new Gql.Type("OBJECT", "Query", List.of(new Gql.Field("users", List.of(), usersRef)), List.of(), List.of());
+        Gql.Type user = new Gql.Type("OBJECT", "User", List.of(new Gql.Field("name", List.of(), new Gql.TypeRef("SCALAR", "String", null)),
+                new Gql.Field("friends", List.of(), usersRef)), List.of(), List.of());
+        Map<String, Gql.Type> types = new LinkedHashMap<>();
+        types.put("Query", query);
+        types.put("User", user);
+        String deep = Gql.deepQuery(new Gql.Schema("Query", null, types), 4);
+        T.eq("deep query through the friends cycle", "query{users{friends{friends{friends{friends{__typename}}}}}}", deep);
+        Map<String, Gql.Type> acyclic = new LinkedHashMap<>();
+        acyclic.put("Query", query);
+        acyclic.put("User", new Gql.Type("OBJECT", "User", List.of(new Gql.Field("name", List.of(), new Gql.TypeRef("SCALAR", "String", null))), List.of(), List.of()));
+        T.check("no cycle = no deep query", Gql.deepQuery(new Gql.Schema("Query", null, acyclic), 4) == null);
         T.done();
     }
 }

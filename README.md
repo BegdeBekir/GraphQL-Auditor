@@ -30,6 +30,9 @@ filters), and runs a full security audit: introspection, field suggestions, arra
 - **Schema explorer**: types, queries, mutations, subscriptions; generates full queries with sample variables → Send / Send to Repeater.
 - Active scan check (once per endpoint) + context menu.
 - **Endpoint & IDE discovery** (new in 1.2): one click probes 30 common paths (`/graphql`, `/api/graphql`, `/v1/graphql`, `/query`, `/graphql/console` …) with `{__typename}` and detects exposed **GraphiQL, GraphQL Playground, Altair, Voyager and Apollo Sandbox** IDEs.
+- **Denial-of-service limits** (new in 1.3): field duplication (500 × the same field), directive overloading (200 directives) and query depth — a 12-level query is built automatically through a cycle in the introspected schema (`users → friends → friends …`).
+- **Authorization test** (new in 1.3): right-click → *test operations without credentials*. Every query in the schema is sent with and without the request's Cookie / Authorization / API-key headers; the same data without them is reported. Mutations are only executed when you tick the checkbox.
+- **Reports & saved results** (new in 1.3): *Export report…* (HTML / Markdown with evidence) and results that survive a Burp restart.
 
 ## How it works
 
@@ -72,6 +75,9 @@ Settings are stored with Burp's extension preferences and survive restarts.
 | GraphQL alias overloading allowed | Low |
 | GraphQL field suggestions enabled | Info |
 | GraphQL IDE exposed / GraphQL endpoint discovered | Low / Information |
+| GraphQL query depth not limited / directive overloading | Low |
+| GraphQL field duplication not limited | Information |
+| GraphQL query / mutation accessible without authentication | Medium / High |
 
 Every issue includes a full description, remediation advice and highlighted request/response evidence.
 
@@ -83,7 +89,7 @@ Every issue includes a full description, remediation advice and highlighted requ
 | Automatic (Proxy-driven) analysis | ✅ | ✅ |
 | Scanner checks & issues in the Dashboard / Target tab | ✅ | — |
 
-Community users get every result in the extension's own table — use *Export CSV* to keep them.
+Every results table has **Export report…** (an HTML or Markdown report with the request/response evidence of each finding) and *Export CSV*. Results are also saved in the Burp project file and restored when Burp or the extension restarts (Community edition only has temporary projects, so export a report to keep them).
 
 ## Building from source
 
