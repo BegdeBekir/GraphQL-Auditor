@@ -1,11 +1,11 @@
 <div align="center">
 
-# GraphQL-Auditor
+# GraphQL-AccessMatrix
 
-**GraphQL security auditor and schema explorer: introspection bypasses, batching, alias overloading, CSRF and query generation.**
+**A role-based access-control matrix for GraphQL: which role reaches which operation, object field and object.**
 
-[![build](https://github.com/BegdeBekir/GraphQL-Auditor/actions/workflows/build.yml/badge.svg)](https://github.com/BegdeBekir/GraphQL-Auditor/actions/workflows/build.yml)
-[![release](https://img.shields.io/github/v/release/BegdeBekir/GraphQL-Auditor?label=release&color=orange)](https://github.com/BegdeBekir/GraphQL-Auditor/releases/latest)
+[![build](https://github.com/BegdeBekir/GraphQL-AccessMatrix/actions/workflows/build.yml/badge.svg)](https://github.com/BegdeBekir/GraphQL-AccessMatrix/actions/workflows/build.yml)
+[![release](https://img.shields.io/github/v/release/BegdeBekir/GraphQL-AccessMatrix?label=release&color=orange)](https://github.com/BegdeBekir/GraphQL-AccessMatrix/releases/latest)
 ![Burp Suite](https://img.shields.io/badge/Burp%20Suite-Montoya%20API-FF6633)
 ![Java](https://img.shields.io/badge/Java-17%2B-007396)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -16,48 +16,57 @@
 
 ---
 
-GraphQL Auditor detects GraphQL endpoints, pulls the schema (even when introspection is "disabled" by naive regex
-filters), and runs a full security audit: introspection, field suggestions, array batching, alias overloading and
-**CSRF through GET / form-encoded requests**. Its schema explorer generates ready-to-send queries for every operation.
+GraphQL AccessMatrix maps **who can reach what** in a GraphQL API. For every role you define it sends each
+operation (query and, on request, mutation) and each object field, and records the verdict per (operation × role)
+and (field × role). A cell is **ALLOWED only when the field actually returned non-null data** — GraphQL denies with
+HTTP 200 and an `errors` array, so the status code is never trusted. It also decodes **Relay global ids** seen in
+responses and re-requests the same object as other roles and at adjacent ids to find object-level (IDOR / BOLA)
+gaps. The result is a matrix a tester can read at a glance, with Burp issues raised only for the clear-cut cases.
 
 ## Features
 
-- **Endpoint recorder**: GraphQL requests seen in Proxy are listed automatically.
-- **Introspection** with **bypasses** — newline after `__schema`, GET method — plus `__typename` probing.
-- **Field suggestions** (`Did you mean …?`) to reconstruct schemas when introspection is off — probes are built by misspelling fields from *your own* observed query, then common names, so they work against custom schemas.
-- **Array batching** and **alias overloading** (100 aliases) — brute-force / rate-limit bypass enablers.
-- **CSRF**: checks whether queries / mutations are accepted via **GET** or **`application/x-www-form-urlencoded`** POST.
-- **Schema explorer**: types, queries, mutations, subscriptions; generates full queries with sample variables → Send / Send to Repeater.
-- Active scan check (once per endpoint) + context menu.
-- **Endpoint & IDE discovery** (new in 1.2): one click probes 30 common paths (`/graphql`, `/api/graphql`, `/v1/graphql`, `/query`, `/graphql/console` …) with `{__typename}` and detects exposed **GraphiQL, GraphQL Playground, Altair, Voyager and Apollo Sandbox** IDEs.
-- **Denial-of-service limits** (new in 1.3): field duplication (500 × the same field), directive overloading (200 directives) and query depth — a 12-level query is built automatically through a cycle in the introspected schema (`users → friends → friends …`).
-- **Authorization test** (new in 1.3): right-click → *test operations without credentials*. Every query in the schema is sent with and without the request's Cookie / Authorization / API-key headers; the same data without them is reported. Mutations are only executed when you tick the checkbox.
-- **Argument injection** (new in 1.4): every string argument of the observed operation — inline literals and string variables — receives `'` and then `"`. A database error that the baseline does not contain (MySQL / MariaDB, PostgreSQL, MSSQL, Oracle, SQLite, ORM errors such as Sequelize, Prisma and Hibernate, MongoDB) is reported; when a doubled quote makes the error disappear again the SQL injection is confirmed (*High, Firm*).
-- **Reports & saved results** (new in 1.3): *Export report…* (HTML / Markdown with evidence) and results that survive a Burp restart.
+- **Operation × role matrix**: every query (and, opt-in, every mutation) sent as each role, classified ALLOWED / DENIED / ERROR from whether real data came back — not from the HTTP status.
+- **Field × role matrix**: each scalar field of a representative object requested on its own per role, surfacing field-level (object-property) authorization gaps — a field only admins should see returned to a lower role.
+- **Object-level (IDOR/BOLA) checks**: decodes Relay global ids (`Type:nnn`) from responses and re-reads the same object as other roles and at an incremented id, all read-only, to prove cross-role or enumerable object access.
+- **Roles as header blocks** (`[admin]`, `[user]`, …) with header overrides and optional regex rewrite rules, plus an optional anonymous role (credentials stripped) — the same `[name]` identity format WriteProof uses.
+- **Cross-role reachability is flagged, not guessed**: an operation a lower-privilege role reaches while another role is denied is annotated in the matrix for the tester to judge; Burp issues are reserved for anonymous mutations, leaked fields and cross-object access.
+- **Safe by default**: runs only on an explicit context-menu action; mutations are executed only when you tick an opt-in that is off by default; IDOR checks are read-only; request delay and in-scope controls.
+- Three results tables with full request/response evidence, Burp scanner issues for confirmed findings, HTML / Markdown / CSV export of the matrix, results saved in the project.
 
 ## Compared with similar extensions
 
-InQL focuses on schema analysis and query generation. GraphQL Auditor (named GraphQL Raider until v1.3.0; that name belongs to an older, unrelated BApp) adds attack checks:
+InQL and GraphQL Raider are the GraphQL extensions in the BApp Store, and both focus on the schema: introspection,
+browsing and generating queries/mutations, point-and-click editing, and (Raider) batching and argument injection.
+Neither builds an access-control matrix. GraphQL AccessMatrix does only access control and nothing they already do:
 
-- **Introspection bypasses** and **schema recovery from field suggestions** when introspection is off.
-- **Authorization test** of every operation with and without credentials, **CSRF** (GET / form POST), batching and alias overloading.
-- **Denial-of-service limits**: field duplication, directive overloading and automatically built deep queries.
-- **SQL / NoSQL injection in arguments**, confirmed by a quote that breaks the query and a doubled quote that repairs it.
+- It sends every operation **and object field as each role** and builds an **operation×role and field×role matrix**, deciding ALLOWED strictly from returned data — because GraphQL denies with a 200 and an `errors` array, a response-/status-based view is misleading.
+- It resolves **Relay global ids** to test **object-level (IDOR/BOLA)** access across roles and adjacent ids, read-only.
+- It **flags** cross-role reachability for the tester to judge and raises Burp issues only for the unambiguous cases (anonymous mutation, leaked field, cross-object access), keeping false positives low.
+
+Schema introspection, a query-building browser, batching/alias attacks and injection are intentionally left to InQL and GraphQL Raider.
 
 ## How it works
 
-The audit sends a series of minimal, well-formed GraphQL documents and inspects JSON responses (`data`, `errors`,
-suggestion messages). Schema parsing turns the introspection result into a type graph from which selection sets are generated with a
-depth limit.
+1. Define your **roles** in the GraphQL AccessMatrix tab (one `[name]` block per role, highest privilege first) and save.
+2. Right-click a GraphQL request and choose **GraphQL AccessMatrix: build access matrix**.
+3. The extension introspects the schema, then fills three matrices:
+
+| Matrix | What a cell means |
+|---|---|
+| **Operation × role** | Did the role reach the query/mutation? ALLOWED = non-null data returned. |
+| **Field × role** | Did the role get this object field? ALLOWED = the field returned data. |
+| **Object access (IDOR)** | Did a role read an object that is not theirs, or an adjacent Relay id? |
+
+A cell is **ALLOWED only when data actually came back**; a 200 with an `errors` array is **DENIED**.
 
 ## Installation
 
 ### Prebuilt JAR (recommended)
 
-1. Download **`GraphQL-Auditor.jar`** from the [latest release](https://github.com/BegdeBekir/GraphQL-Auditor/releases/latest).
+1. Download **`GraphQL-AccessMatrix.jar`** from the [latest release](https://github.com/BegdeBekir/GraphQL-AccessMatrix/releases/latest).
 2. In Burp Suite open **Extensions → Installed → Add**.
 3. Set **Extension type** to **Java**, select the downloaded JAR and click **Next**.
-4. The extension loads without errors and a **GraphQL Auditor** tab appears in Burp's main window.
+4. The extension loads without errors and a **GraphQL AccessMatrix** tab appears in Burp's main window.
 
 ### Requirements
 
@@ -66,30 +75,29 @@ depth limit.
 
 ## Usage
 
-- Right-click a GraphQL request → **GraphQL Auditor: fetch schema (introspection)** → explore operations in the tab.
-- Right-click → **GraphQL Auditor: run security checks** for the audit, or let the active scanner do it.
-- Right-click → **GraphQL Auditor: test arguments for SQL / NoSQL injection** to test only the operation's arguments.
+1. Log in as each role in turn (proxied through Burp) and capture each role's `Cookie` / `Authorization` header.
+2. Open the **GraphQL AccessMatrix** tab, add one `[name]` block per role (highest privilege first) with that role's headers, optionally enable the anonymous role, and **Save settings**.
+3. Right-click any GraphQL request to the target endpoint → **GraphQL AccessMatrix: build access matrix**.
+4. Read the three tabs. Orange/red rows and the raised issues are the gaps; open a row to see the request/response evidence per role.
+5. To include mutations (they are **executed**), tick the mutations opt-in first — use it on test systems only.
 
 ## Settings
 
-No settings required.
+- **Roles** — one `[name]` block per role, highest privilege first; `Header: value` lines set that role's headers and `regex => replacement` lines rewrite the raw request (e.g. a tenant id).
+- **Add an anonymous role** — appends a role with the auth headers stripped (the lowest privilege).
+- **Headers removed for the anonymous role** — the header list stripped to build the unauthenticated variant.
+- **Test mutations too** — off by default; when on, mutations are **executed** as each role (test systems only).
+- **Build the field-level matrix**, **Object-level (IDOR) checks via Relay ids**, **Report confirmed findings as Burp issues**, **Delay between requests (ms)**.
+
+Scanner issues need Burp Suite Professional; the matrices, evidence and exports work in Community.
 
 Settings are stored with Burp's extension preferences and survive restarts.
 
 ## Reported issues
 
-| Issue | Severity |
-|---|---|
-| GraphQL CSRF: operations accepted via GET / form | Medium |
-| GraphQL introspection enabled | Low |
-| GraphQL array batching enabled | Low |
-| GraphQL alias overloading allowed | Low |
-| GraphQL field suggestions enabled | Info |
-| GraphQL IDE exposed / GraphQL endpoint discovered | Low / Information |
-| GraphQL query depth not limited / directive overloading | Low |
-| GraphQL field duplication not limited | Information |
-| GraphQL query / mutation accessible without authentication | Medium / High |
-| SQL / NoSQL injection in GraphQL argument | High (Firm when confirmed) |
+GraphQL mutation executable without authentication (High) — a mutation that returned data with credentials stripped.
+GraphQL field leaked to a lower-privilege role (Medium) — an object field returned to a role while another role is denied it.
+GraphQL object reachable across roles (IDOR/BOLA) (High) and enumerable by incrementing a Relay id (Medium) — object-level authorization gaps proven read-only.
 
 Every issue includes a full description, remediation advice and highlighted request/response evidence.
 
@@ -97,9 +105,7 @@ Every issue includes a full description, remediation advice and highlighted requ
 
 | Capability | Professional | Community |
 |---|:---:|:---:|
-| GraphQL Auditor tab and context-menu actions | ✅ | ✅ |
-| Automatic analysis of Proxy traffic (records GraphQL endpoints) | ✅ | ✅ |
-| Active scan check (security audit and argument injection once per endpoint) | ✅ | — |
+| GraphQL AccessMatrix tab and context-menu actions | ✅ | ✅ |
 | Issues in the Dashboard / Target tab | ✅ | — |
 
 Every results table has **Export report…** (an HTML or Markdown report with the request/response evidence of each finding) and *Export CSV*. Results are also saved in the Burp project file and restored when Burp or the extension restarts (Community edition only has temporary projects, so export a report to keep them).
@@ -115,11 +121,11 @@ Every results table has **Export report…** (an HTML or Markdown report with th
 ## Building from source
 
 Requires a JDK **17 or newer** (`javac`, `jar` on `PATH`). Nothing else: the build script downloads the Montoya API from Maven Central,
-compiles, runs the self-tests and writes `build/GraphQL-Auditor.jar`.
+compiles, runs the self-tests and writes `build/GraphQL-AccessMatrix.jar`.
 
 ```bash
-git clone https://github.com/BegdeBekir/GraphQL-Auditor.git
-cd GraphQL-Auditor
+git clone https://github.com/BegdeBekir/GraphQL-AccessMatrix.git
+cd GraphQL-AccessMatrix
 ./build.sh          # Linux, macOS, Git Bash
 ```
 
@@ -133,20 +139,20 @@ The repository is a standard Maven project (`pom.xml`), so it opens directly in 
 *File → Open →* select the cloned folder. The Montoya API is a `provided` dependency — compiled against, never bundled.
 
 ```bash
-mvn package         # compiles, runs the self-tests, writes target/GraphQL-Auditor.jar
+mvn package         # compiles, runs the self-tests, writes target/GraphQL-AccessMatrix.jar
 mvn package -DskipTests
 ```
 
-The Java package is `io.github.begdebekir.burp.graphqlauditor` (reverse-DNS of the author's GitHub Pages domain), so it never clashes with
+The Java package is `io.github.begdebekir.burp.graphqlmatrix` (reverse-DNS of the author's GitHub Pages domain), so it never clashes with
 other extensions loaded in the same Burp instance.
 
 The detection logic lives in plain Java classes that are covered by `src/test/java/.../SelfTest.java`; the same tests run in
-[GitHub Actions](https://github.com/BegdeBekir/GraphQL-Auditor/actions) on every push.
+[GitHub Actions](https://github.com/BegdeBekir/GraphQL-AccessMatrix/actions) on every push.
 
 ### Project layout
 
 ```
-src/main/java/io/github/begdebekir/burp/graphqlauditor/    extension + detection logic
+src/main/java/io/github/begdebekir/burp/graphqlmatrix/    extension + detection logic
 src/main/java/io/github/begdebekir/burp/common/   shared helpers (results table, issues, HTTP, similarity, JSON)
 src/test/java/                               dependency-free self-tests
 pom.xml                                      Maven build (IDE import, `mvn package`)
@@ -157,21 +163,21 @@ build.sh / build.ps1                         one-command build without Maven
 
 | Extension | What it does |
 |---|---|
-| [AuthGuard](https://github.com/BegdeBekir/AuthGuard) | Autorize-style IDOR / broken access control detection |
-| [JWT-Forge](https://github.com/BegdeBekir/JWT-Forge) | JWT editor, cracker and automatic JWT attack scanner |
-| [OAuth-Auditor](https://github.com/BegdeBekir/OAuth-Auditor) | OAuth 2.0 / OIDC misconfiguration and redirect_uri bypass tester |
-| [ForbiddenBreaker](https://github.com/BegdeBekir/ForbiddenBreaker) | 401 / 403 access-restriction bypass tester |
-| [ReflectScope](https://github.com/BegdeBekir/ReflectScope) | Context-aware reflected input & XSS surface mapper |
+| [WriteProof](https://github.com/BegdeBekir/WriteProof) | Verify broken access control on writes (POST/PUT/PATCH/DELETE) by reading the resource back |
+| [SessionLifecycle](https://github.com/BegdeBekir/SessionLifecycle) | Verify sessions/tokens die on logout, password change, expiry, fixation and refresh reuse |
+| [ScopeMatrix](https://github.com/BegdeBekir/ScopeMatrix) | Test if an API enforces OAuth token scope, audience, client and expiry (token × endpoint) |
+| [ForbiddenMapper](https://github.com/BegdeBekir/ForbiddenMapper) | Map the content behind a 401/403 and find children where access control is not enforced |
+| [InputTrail](https://github.com/BegdeBekir/InputTrail) | Map where an input resurfaces across the app: stored XSS and CSV injection sinks |
 | [TemplateTrap](https://github.com/BegdeBekir/TemplateTrap) | SSTI detection and template-engine fingerprinting |
-| [SSRF-Hunter](https://github.com/BegdeBekir/SSRF-Hunter) | Out-of-band SSRF & open-redirect detection with Collaborator |
-| [ParamPhantom](https://github.com/BegdeBekir/ParamPhantom) | Hidden parameter discovery & mass assignment |
-| [HeaderHavoc](https://github.com/BegdeBekir/HeaderHavoc) | CORS misconfiguration & Host header injection scanner |
-| [CachePoison-Probe](https://github.com/BegdeBekir/CachePoison-Probe) | Web cache poisoning & web cache deception |
-| [RaceForge](https://github.com/BegdeBekir/RaceForge) | Race condition / TOCTOU tester (single-packet attack) |
-| **GraphQL-Auditor** (this one) | GraphQL security testing & schema explorer |
-| [SecretSweep](https://github.com/BegdeBekir/SecretSweep) | Secrets, API keys & endpoint discovery in responses |
+| [SSRF-Pivot](https://github.com/BegdeBekir/SSRF-Pivot) | Map what a confirmed SSRF can reach and test whether its URL filter is consistent |
+| [PropertyScope](https://github.com/BegdeBekir/PropertyScope) | Find over-exposed and mass-assignable JSON object properties (OWASP API3:2023) |
+| [ResetPoison](https://github.com/BegdeBekir/ResetPoison) | Prove password-reset link poisoning with Burp Collaborator, one host input at a time |
+| [CacheKey-Mapper](https://github.com/BegdeBekir/CacheKey-Mapper) | Map what a web cache keys on: params, query, path case, slash, Host port, headers, TTL |
+| [RaceForge](https://github.com/BegdeBekir/RaceForge) | Find race candidates, confirm races by state read-back, test attempt-limit bypass races |
+| **GraphQL-AccessMatrix** (this one) | Role-based access-control matrix for GraphQL operations, fields and Relay objects |
+| [ChunkHunter](https://github.com/BegdeBekir/ChunkHunter) | Find and read the SPA JavaScript chunks your browser never loaded (webpack, Vite, Next.js) |
 | [TakeoverWatch](https://github.com/BegdeBekir/TakeoverWatch) | Subdomain takeover detection (CNAME + fingerprints) |
-| [UploadBreaker](https://github.com/BegdeBekir/UploadBreaker) | File upload restriction bypass & RCE confirmation |
+| [UploadExposure](https://github.com/BegdeBekir/UploadExposure) | Audit stored uploads: access control, predictable names, headers, EXIF, signed URLs |
 
 ## Legal disclaimer
 
